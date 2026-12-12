@@ -10,6 +10,8 @@ Python 3.10+ and pip are required. Install directly from GitHub into your user-l
 py -m pip install --user --upgrade "maptrans[ocr,local-translation] @ git+https://github.com/Hwi0228/maptrans.git"
 ```
 
+This release uses PaddleOCR 3.x with PaddlePaddle 3.2.0. PaddleOCR 3.x is not API-compatible with 2.x, so both the dependency versions and OCR adapter are updated together.
+
 Run without activating a virtual environment:
 
 ```powershell
@@ -22,15 +24,10 @@ If you prefer downloading the source archive from the CLI:
 ```powershell
 Invoke-WebRequest https://github.com/Hwi0228/maptrans/archive/refs/heads/main.zip -OutFile MapTrans.zip
 Expand-Archive .\MapTrans.zip -DestinationPath .\MapTrans
-```
-
-Then install from the extracted folder:
-
-```powershell
 py -m pip install --user --upgrade ".\MapTrans\maptrans-main[ocr,local-translation]"
 ```
 
-> `--user` installs packages for the current Windows user. It does not create or activate a venv. Avoid mixing packages across different Python installations; use the same `py` launcher for installation and execution.
+`--user` installs packages for the current Windows user. It does not create or activate a venv. Use the same `py` launcher for installation and execution.
 
 ## Translation engines
 
@@ -55,4 +52,4 @@ py -m maptrans review .\translations.json
 - OCR uses PaddleOCR Japanese.
 - PDF pages are rasterized, recognized text areas are inpainted, and Korean text is drawn into those areas.
 - Complex backgrounds and text overlapping map lines can be damaged; inspect the output manually.
-- PaddleOCR/PaddlePaddle wheels vary by platform. If installation fails, install a compatible PaddlePaddle build for your Python version and platform, then rerun the install command.
+- PaddlePaddle wheels are platform- and Python-version-specific. If the pinned 3.2.0 wheel is unavailable for your Python version, use a supported Python version before installing.

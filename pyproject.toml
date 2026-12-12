@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-ocr = ["paddleocr>=2.7,<3.0", "paddlepaddle>=2.6,<3.0"]
+ocr = ["paddleocr>=3.0,<4", "paddlepaddle==3.2.0"]
 local-translation = ["argostranslate>=1.9"]
 cloud-translation = ["google-cloud-translate>=3.15"]
 dev = ["pytest>=8.0", "ruff>=0.5"]
