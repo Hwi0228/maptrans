@@ -2,7 +2,7 @@
 
 Japanese-to-Korean map/document translation CLI.
 
-MapTrans accepts **single-page PDF input** and produces a **single SVG output**. PDFs containing two or more pages are rejected before OCR or translation starts.
+MapTrans currently accepts single-page PDF input and produces a single SVG output. PDFs containing two or more pages are rejected before OCR or translation starts.
 
 ## Install (Windows PowerShell, no venv)
 
@@ -15,15 +15,25 @@ Run:
     py -m maptrans --help
     py -m maptrans run .\input.pdf -o .\translated.svg
 
-## Output model
+## Vector output model
 
 1. Validate that the PDF contains exactly one page.
-2. Rasterize that page for OCR and background cleanup.
-3. Detect Japanese text with PaddleOCR and translate it with DeepL.
-4. Remove recognized text regions from the page raster using OpenCV inpainting.
-5. Write an SVG containing the cleaned page image plus Korean SVG text elements. The selected Korean font is embedded in the SVG.
+2. Rasterize the page only for Japanese OCR. This raster is not used as the SVG page background.
+3. Match OCR regions against extractable native PDF text using text similarity and geometric overlap.
+4. Transparently redact matched text glyphs while preserving PDF vector graphics and image objects.
+5. Export the edited page with PyMuPDF's SVG exporter.
+6. Add Korean translations as editable SVG text elements and embed the selected font.
 
-The page artwork is currently embedded as a PNG image inside the SVG. Korean translations are SVG text elements. This produces a convenient single-file SVG, but the original PDF vector artwork is not yet retained as individual SVG paths.
+The SVG retains native vector artwork as SVG drawing elements. Raster images already embedded in the source PDF remain raster image elements; they are not converted into artificial vectors.
+
+## Important limitations
+
+- Scanned PDFs: a scanned page is an image, not native vector artwork. Its image remains raster in the SVG.
+- Outlined text: text converted to vector outlines is no longer extractable as PDF text. MapTrans does not guess which paths are glyphs, so these regions are reported as unmatched and are not translated over.
+- Unmatched OCR: if OCR text cannot be confidently matched to native PDF text, the original content is left untouched and a warning is shown. This avoids deleting nearby labels or graphics.
+- Overpainted backgrounds: transparent text removal reveals only content that actually exists underneath the glyphs. It cannot reconstruct obscured map lines or textures.
+
+Use --font to select a Korean TTF/OTF font if automatic font discovery fails.
 
 ## DeepL API (default)
 
@@ -57,9 +67,3 @@ DeepL translation is sent in batches of up to 50 OCR regions per request.
     py -m maptrans review .\translations.json
 
 A multi-page PDF produces a clear error, for example: "MapTrans currently accepts exactly one PDF page; got 2."
-
-## Notes
-
-- OCR uses PaddleOCR 3.x Japanese.
-- SVG dimensions are based on rendered page pixel dimensions at the selected DPI.
-- Use --font to select a Korean TTF/OTF font if automatic font discovery fails.

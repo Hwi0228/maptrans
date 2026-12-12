@@ -20,6 +20,18 @@ def _validate_pdf(path: Path) -> None:
         raise typer.BadParameter(str(exc), param_hint="input_pdf") from exc
 
 
+def _print_render_report(report) -> None:
+    if report.unmatched_region_ids:
+        ids = ", ".join(str(value) for value in report.unmatched_region_ids[:12])
+        suffix = " ..." if len(report.unmatched_region_ids) > 12 else ""
+        console.print(
+            "[yellow]Warning:[/yellow] "
+            f"{len(report.unmatched_region_ids)} OCR region(s) could not be matched "
+            f"to native PDF text (IDs: {ids}{suffix}). "
+            "Scanned or outlined text may remain untranslated."
+        )
+
+
 @app.command()
 def ocr(
     input_pdf: Path,
@@ -56,11 +68,12 @@ def build(
     output: Path = typer.Option(Path("translated.svg"), "-o", "--output"),
     font: str = typer.Option(None, "--font", help="Path to Korean TTF/OTF font."),
 ):
-    """Build a translated SVG from a single-page PDF and OCR JSON."""
+    """Build a vector-preserving translated SVG from a single-page PDF and OCR JSON."""
     _validate_pdf(input_pdf)
     doc = OCRDocument.model_validate_json(translations_json.read_text(encoding="utf-8"))
-    build_svg(input_pdf, doc, output, font)
+    report = build_svg(input_pdf, doc, output, font)
     console.print(f"[green]SVG created:[/green] {output}")
+    _print_render_report(report)
 
 
 @app.command()
@@ -71,7 +84,7 @@ def run(
     engine: str = typer.Option("deepl", help="deepl, hybrid, or local"),
     font: str = typer.Option(None, "--font"),
 ):
-    """Run OCR, translation, and SVG generation for a single-page PDF."""
+    """Run OCR, translation, and vector-preserving SVG generation."""
     _validate_pdf(input_pdf)
     console.print("[cyan]1/3 OCR...[/cyan]")
     doc = run_ocr(input_pdf, dpi)
@@ -83,27 +96,11 @@ def run(
         raise typer.BadParameter(str(exc)) from exc
     sidecar = output.with_suffix(".translations.json")
     sidecar.write_text(doc.model_dump_json(indent=2), encoding="utf-8")
-    console.print("[cyan]3/3 SVG generation...[/cyan]")
-    build_svg(input_pdf, doc, output, font, dpi)
+    console.print("[cyan]3/3 Vector SVG generation...[/cyan]")
+    report = build_svg(input_pdf, doc, output, font, dpi)
     console.print(f"[bold green]Done:[/bold green] {output}")
     console.print(f"Review data: {sidecar}")
-
-
-@app.command()
-def review(input_json: Path):
-    """Print OCR text and Korean translations for manual checking."""
-    doc = OCRDocument.model_validate_json(input_json.read_text(encoding="utf-8"))
-    table = Table("Page", "ID", "Japanese", "Korean", "Confidence")
-    for page_number, regions in enumerate(doc.pages, 1):
-        for region in regions:
-            table.add_row(
-                str(page_number),
-                str(region.id),
-                region.text,
-                region.translation,
-                f"{region.confidence:.2f}" if region.confidence is not None else "-",
-            )
-    console.print(table)
+    _print_render_report(report)
 
 
 if __name__ == "__main__":
