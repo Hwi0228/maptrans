@@ -1,42 +1,58 @@
 # MapTrans
 
-CLI starter for replacing Japanese text in PDF maps with Korean while retaining the original layout.
+Japanese-to-Korean PDF map/document translation CLI.
 
-## Status (0.1.0)
+## Install (Windows PowerShell, no venv)
 
-- PDF page rendering and OCR pipeline with bounding boxes.
-- Translation adapters: local Argos Translate and optional Google Cloud Translation.
-- Translation review JSON.
-- PDF pages are rendered, OCR regions are inpainted, and Korean text is drawn in the original areas.
-- MVP limitations: complex backgrounds and text overlapping map lines require manual review.
-
-## Install
-
-Python 3.10+ recommended.
+Python 3.10+ and pip are required. Install directly from GitHub into your user-level Python packages:
 
 ```powershell
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-python -m pip install -U pip
-pip install -e ".[ocr,local-translation]"
+py -m pip install --user --upgrade "maptrans[ocr,local-translation] @ git+https://github.com/Hwi0228/maptrans.git"
 ```
 
-For cloud translation, additionally install `.[cloud-translation]` and configure Google Cloud credentials with `GOOGLE_APPLICATION_CREDENTIALS`. Cloud usage may incur charges.
+Run without activating a virtual environment:
 
-PaddleOCR may require a platform-specific PaddlePaddle wheel. If installation fails, install the matching PaddlePaddle build first.
+```powershell
+py -m maptrans --help
+py -m maptrans run .\input.pdf -o .\translated.pdf
+```
+
+If you prefer downloading the source archive from the CLI:
+
+```powershell
+Invoke-WebRequest https://github.com/Hwi0228/maptrans/archive/refs/heads/main.zip -OutFile MapTrans.zip
+Expand-Archive .\MapTrans.zip -DestinationPath .\MapTrans
+```
+
+Then install from the extracted folder:
+
+```powershell
+py -m pip install --user --upgrade ".\MapTrans\maptrans-main[ocr,local-translation]"
+```
+
+> `--user` installs packages for the current Windows user. It does not create or activate a venv. Avoid mixing packages across different Python installations; use the same `py` launcher for installation and execution.
+
+## Translation engines
+
+- **Hybrid (default):** tries local Argos Translate first, then Google Cloud Translation if credentials are configured.
+- **Local:** Argos Translate Japanese-to-Korean package.
+- **Cloud:** Google Cloud Translation; requires credentials in `GOOGLE_APPLICATION_CREDENTIALS` and may incur charges.
+
+Argos language data may need to be installed separately. The Japanese-to-Korean package must be available for local translation.
 
 ## Commands
 
 ```powershell
-maptrans run M11.pdf -o translated.pdf
-maptrans ocr M11.pdf -o ocr.json
-maptrans translate ocr.json -o translations.json --engine hybrid
-maptrans build M11.pdf translations.json -o translated.pdf
-maptrans review translations.json
+py -m maptrans run .\input.pdf -o .\translated.pdf
+py -m maptrans ocr .\input.pdf -o .\ocr.json
+py -m maptrans translate .\ocr.json -o .\translations.json --engine hybrid
+py -m maptrans build .\input.pdf .\translations.json -o .\translated.pdf
+py -m maptrans review .\translations.json
 ```
 
-`hybrid` tries an installed Argos Translate Japanese-to-Korean package first, then Google Cloud Translation if environment credentials are available. Argos does not include every language pair by default; the ja-to-ko package must be installed separately. Cloud fallback only runs when `GOOGLE_APPLICATION_CREDENTIALS` is set.
+## Notes
 
-If neither engine is ready, the CLI reports what to install or configure.
-
-> This is an initial MVP. Review the generated JSON before building and check the output manually.
+- OCR uses PaddleOCR Japanese.
+- PDF pages are rasterized, recognized text areas are inpainted, and Korean text is drawn into those areas.
+- Complex backgrounds and text overlapping map lines can be damaged; inspect the output manually.
+- PaddleOCR/PaddlePaddle wheels vary by platform. If installation fails, install a compatible PaddlePaddle build for your Python version and platform, then rerun the install command.
