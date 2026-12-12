@@ -1,11 +1,13 @@
 from pathlib import Path
+
 import typer
 from rich.console import Console
 from rich.table import Table
-from .ocr import run_ocr
+
 from .models import OCRDocument
-from .translate import translate_document, TranslationUnavailable
+from .ocr import run_ocr
 from .render import build_pdf
+from .translate import TranslationUnavailable, translate_document
 
 app = typer.Typer(no_args_is_help=True, help="Japanese-to-Korean map/document translation.")
 console = Console()
@@ -27,14 +29,14 @@ def ocr(
 def translate(
     input_json: Path,
     output: Path = typer.Option(Path("translations.json"), "-o", "--output"),
-    engine: str = typer.Option("hybrid", help="hybrid, local, or cloud"),
+    engine: str = typer.Option("deepl", help="deepl, hybrid, or local"),
 ):
     """Translate OCR JSON into Korean."""
     doc = OCRDocument.model_validate_json(input_json.read_text(encoding="utf-8"))
     try:
         translate_document(doc, engine)
     except TranslationUnavailable as exc:
-        raise typer.BadParameter(str(exc))
+        raise typer.BadParameter(str(exc)) from exc
     output.write_text(doc.model_dump_json(indent=2), encoding="utf-8")
     console.print(f"[green]Translations saved:[/green] {output}")
 
@@ -57,7 +59,7 @@ def run(
     input_pdf: Path,
     output: Path = typer.Option(Path("translated.pdf"), "-o", "--output"),
     dpi: int = typer.Option(220, min=100, max=600),
-    engine: str = typer.Option("hybrid", help="hybrid, local, or cloud"),
+    engine: str = typer.Option("deepl", help="deepl, hybrid, or local"),
     font: str = typer.Option(None, "--font"),
 ):
     """Run OCR, translation, and PDF generation."""
@@ -68,7 +70,7 @@ def run(
     try:
         translate_document(doc, engine)
     except TranslationUnavailable as exc:
-        raise typer.BadParameter(str(exc))
+        raise typer.BadParameter(str(exc)) from exc
     sidecar = output.with_suffix(".translations.json")
     sidecar.write_text(doc.model_dump_json(indent=2), encoding="utf-8")
     console.print("[cyan]3/3 PDF generation...[/cyan]")
