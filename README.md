@@ -6,34 +6,37 @@ MapTrans currently accepts single-page PDF input and produces a single SVG outpu
 
 ## Install (Windows PowerShell, no venv)
 
-Python 3.10+ and pip are required. Install directly from GitHub into your user-level Python packages:
-
     py -m pip install --user --upgrade "maptrans[ocr] @ git+https://github.com/Hwi0228/maptrans.git"
 
-Run:
+## Vector glyph replacement
 
-    py -m maptrans --help
-    py -m maptrans run .\input.pdf -o .\translated.svg
+1. The PDF page is rasterized only as an OCR input. It is never used as the SVG page background.
+2. OCR boxes are mapped back to PDF coordinates.
+3. MapTrans inspects the PDF's vector drawing objects. For outlined labels, it looks for one filled vector path per recognized source character inside the OCR box.
+4. It selects the highest-overlap glyph candidates and removes them with transparent, path-only redactions. Images, native text, and other vector drawings are preserved.
+5. The Korean translation is inserted as editable SVG text, using the original glyph paths' dominant fill color, opacity, and an estimated size based on their vector bounds.
+6. If the source retains selectable PDF text instead of outlined paths, a native-text replacement fallback is used.
 
-## Vector output model
+The SVG contains original vector paths and original embedded raster objects; there is no page-sized PNG background.
 
-1. Validate that the PDF contains exactly one page.
-2. Rasterize the page only for Japanese OCR. This raster is not used as the SVG page background.
-3. Match OCR regions against extractable native PDF text using text similarity and geometric overlap.
-4. Transparently redact matched text glyphs while preserving PDF vector graphics and image objects.
-5. Export the edited page with PyMuPDF's SVG exporter.
-6. Add Korean translations as editable SVG text elements and embed the selected font.
+## Matching assumptions and limitations
 
-The SVG retains native vector artwork as SVG drawing elements. Raster images already embedded in the source PDF remain raster image elements; they are not converted into artificial vectors.
+- Outlined labels are expected to contain one filled vector path object per source character. If the full expected character count cannot be matched, that label is left unchanged rather than partially erased.
+- Stroke-only glyphs are deliberately not removed because they are harder to distinguish safely from map linework.
+- The original font metadata no longer exists after text is converted to paths. Font size is therefore estimated from the glyph bounds, and the replacement uses Pretendard Regular.
+- The original fill color and fill opacity are sampled from the selected glyph paths.
+- Transparent removal cannot reconstruct a background that was painted over before the glyphs.
+- Scanned/raster-only page content remains raster because it is already an embedded image in the source PDF.
 
-## Important limitations
+## Pretendard
 
-- Scanned PDFs: a scanned page is an image, not native vector artwork. Its image remains raster in the SVG.
-- Outlined text: text converted to vector outlines is no longer extractable as PDF text. MapTrans does not guess which paths are glyphs, so these regions are reported as unmatched and are not translated over.
-- Unmatched OCR: if OCR text cannot be confidently matched to native PDF text, the original content is left untouched and a warning is shown. This avoids deleting nearby labels or graphics.
-- Overpainted backgrounds: transparent text removal reveals only content that actually exists underneath the glyphs. It cannot reconstruct obscured map lines or textures.
+MapTrans uses the Pretendard font family. When a local Pretendard Regular OTF/TTF is detected, it is embedded in the resulting SVG. Otherwise the SVG references the installed system font family and falls back to sans-serif.
 
-Use --font to select a Korean TTF/OTF font if automatic font discovery fails.
+Install the official font or pass the font file explicitly:
+
+    py -m maptrans run .\input.pdf -o .\translated.svg --font "C:\path\to\Pretendard-Regular.otf"
+
+Official font source: https://github.com/orioncactus/pretendard
 
 ## DeepL API (default)
 
@@ -43,26 +46,15 @@ For the current PowerShell session:
 
     $env:DEEPL_AUTH_KEY = "YOUR_DEEPL_API_KEY"
 
-To save it for your Windows user account:
-
-    [Environment]::SetEnvironmentVariable("DEEPL_AUTH_KEY", "YOUR_DEEPL_API_KEY", "User")
-    $env:DEEPL_AUTH_KEY = [Environment]::GetEnvironmentVariable("DEEPL_AUTH_KEY", "User")
-
 DeepL translation is sent in batches of up to 50 OCR regions per request.
-
-## Translation engines
-
-- DeepL (default): Japanese (JA) to Korean (KO) through DeepL API Free. Requires DEEPL_AUTH_KEY.
-- Hybrid: uses DeepL when DEEPL_AUTH_KEY is set; otherwise tries local Argos Translate.
-- Local: Argos Translate Japanese-to-Korean model.
 
 ## Commands
 
     py -m maptrans run .\input.pdf -o .\translated.svg
     py -m maptrans run .\input.pdf -o .\translated.svg --engine deepl
-    py -m maptrans translate .\ocr.json -o .\translations.json --engine deepl
-    py -m maptrans translate .\ocr.json -o .\translations.json --engine local
+    py -m maptrans run .\input.pdf -o .\translated.svg --font "C:\path\to\Pretendard-Regular.otf"
     py -m maptrans ocr .\input.pdf -o .\ocr.json
+    py -m maptrans translate .\ocr.json -o .\translations.json
     py -m maptrans build .\input.pdf .\translations.json -o .\translated.svg
     py -m maptrans review .\translations.json
 

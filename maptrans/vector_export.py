@@ -1,124 +1,199 @@
 from __future__ import annotations
 
 import base64
+import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import fitz
 from PIL import ImageFont
 
-from .models import OCRDocument, TextRegion
-from .text_matcher import pixel_bbox_to_display_rect
+from .glyph_matcher import TextReplacement
 
 SVG_NS = "http://www.w3.org/2000/svg"
 ET.register_namespace("", SVG_NS)
 
 
-def find_korean_font(custom: str | None = None) -> str:
+def _windows_registered_pretendard() -> list[Path]:
+    if os.name != "nt":
+        return []
+    try:
+        import winreg
+
+        roots = [
+            (
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows NT\CurrentVersion\Fonts",
+            ),
+            (
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts",
+            ),
+        ]
+        found: list[Path] = []
+        windows_dir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+        for hive, key_path in roots:
+            try:
+                with winreg.OpenKey(hive, key_path) as key:
+                    for index in range(winreg.QueryInfoKey(key)[1]):
+                        name, value, _ = winreg.EnumValue(key, index)
+                        if "pretendard" not in name.casefold():
+                            continue
+                        candidate = Path(str(value))
+                        if not candidate.is_absolute():
+                            candidate = windows_dir / "Fonts" / candidate
+                        if candidate.is_file():
+                            found.append(candidate)
+            except OSError:
+                continue
+        return found
+    except ImportError:
+        return []
+
+
+def find_pretendard_font(custom: str | None = None) -> str | None:
+    """Find a local Pretendard file to embed; otherwise use the system font."""
+    if custom:
+        candidate = Path(custom).expanduser()
+        if not candidate.is_file():
+            raise FileNotFoundError(f"Font file not found: {candidate}")
+        return str(candidate.resolve())
+
+    local_app_data = Path(os.environ.get("LOCALAPPDATA", ""))
     candidates = [
-        custom,
-        r"C:\Windows\Fonts\malgun.ttf",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+        Path(r"C:\Windows\Fonts\Pretendard-Regular.otf"),
+        Path(r"C:\Windows\Fonts\PretendardVariable.ttf"),
+        local_app_data / "Microsoft/Windows/Fonts/Pretendard-Regular.otf",
+        local_app_data / "Microsoft/Windows/Fonts/PretendardVariable.ttf",
+        Path("/usr/share/fonts/opentype/pretendard/Pretendard-Regular.otf"),
+        Path("/usr/local/share/fonts/Pretendard-Regular.otf"),
+        Path.home() / ".local/share/fonts/Pretendard-Regular.otf",
+        *_windows_registered_pretendard(),
     ]
     for candidate in candidates:
-        if candidate and Path(candidate).is_file():
+        if candidate.is_file():
             return str(candidate)
-    raise RuntimeError(
-        "Korean font not found. Pass --font with a Korean TTF/OTF font path."
-    )
-
-
-def _fit_font_px(font_path: str, text: str, width: float, height: float) -> int:
-    size = max(8, int(height * 0.82))
-    while size > 7:
-        font = ImageFont.truetype(font_path, size)
-        bounds = font.getbbox(text)
-        if (
-            bounds[2] - bounds[0] <= max(12, width) * 1.25
-            and bounds[3] - bounds[1] <= height * 1.25
-        ):
-            return size
-        size -= 1
-    return 8
-
-
-def _view_box(root: ET.Element, page: fitz.Page) -> tuple[float, float, float, float]:
-    raw = root.get("viewBox")
-    if raw:
-        values = [float(value) for value in raw.replace(",", " ").split()]
-        if len(values) == 4 and values[2] > 0 and values[3] > 0:
-            return values[0], values[1], values[2], values[3]
-    rect = page.rect
-    return rect.x0, rect.y0, rect.width, rect.height
+    return None
 
 
 def _append_font_face(root: ET.Element, font_path: str) -> None:
     suffix = Path(font_path).suffix.lower()
-    font_mime, font_format = {
-        ".otf": ("font/otf", "opentype"),
-        ".ttc": ("font/collection", "collection"),
-    }.get(suffix, ("font/ttf", "truetype"))
+    if suffix not in {".otf", ".ttf"}:
+        return
+    mime, font_format = (
+        ("font/otf", "opentype") if suffix == ".otf" else ("font/ttf", "truetype")
+    )
     encoded = base64.b64encode(Path(font_path).read_bytes()).decode("ascii")
-
     defs = root.find(f"{{{SVG_NS}}}defs")
     if defs is None:
         defs = ET.Element(f"{{{SVG_NS}}}defs")
         root.insert(0, defs)
     style = ET.SubElement(defs, f"{{{SVG_NS}}}style", {"type": "text/css"})
     style.text = (
-        '@font-face{font-family:"MapTransKorean";'
-        f'src:url("data:{font_mime};base64,{encoded}") format("{font_format}");'
-        "font-style:normal;font-weight:normal;}"
+        '@font-face{font-family:"Pretendard";'
+        f'src:url("data:{mime};base64,{encoded}") format("{font_format}");'
+        "font-style:normal;font-weight:400;}"
     )
+
+
+def _css_color(color: tuple[float, float, float]) -> str:
+    channels = [max(0, min(255, round(float(value) * 255))) for value in color]
+    return "#{:02x}{:02x}{:02x}".format(*channels)
+
+
+def _estimated_text_width(
+    text: str, font_size: float, font_path: str | None
+) -> float:
+    if font_path:
+        try:
+            font = ImageFont.truetype(font_path, max(1, round(font_size * 10)))
+            return float(font.getlength(text)) / 10
+        except (OSError, ValueError):
+            pass
+
+    units = 0.0
+    for char in text:
+        if char.isspace():
+            units += 0.35
+        elif ord(char) >= 0x2E80 or 0xAC00 <= ord(char) <= 0xD7A3:
+            units += 1.0
+        else:
+            units += 0.56
+    return units * font_size
+
+
+def _fit_size(replacement: TextReplacement, font_path: str | None) -> float:
+    size = replacement.font_size
+    available = (
+        replacement.rect.height if replacement.vertical else replacement.rect.width
+    )
+    if available <= 0:
+        return size
+    estimated = _estimated_text_width(replacement.text, size, font_path)
+    if estimated > available * 0.96:
+        size *= (available * 0.96) / estimated
+    return max(1.0, size)
 
 
 def append_translations(
     svg_source: str,
     page: fitz.Page,
-    document: OCRDocument,
-    regions: list[TextRegion],
+    replacements: list[TextReplacement],
     font_path: str | None = None,
 ) -> str:
-    """Append editable SVG text nodes in the exported, rotated page coordinate space."""
+    """Add editable Pretendard SVG text using recovered color and size estimates."""
     root = ET.fromstring(svg_source)
-    view_x, view_y, view_width, view_height = _view_box(root, page)
+    raw_viewbox = root.get("viewBox", "")
+    values = [float(value) for value in raw_viewbox.replace(",", " ").split()]
+    if len(values) != 4 or values[2] <= 0 or values[3] <= 0:
+        rect = page.rect
+        view_x, view_y, view_width, view_height = (
+            rect.x0, rect.y0, rect.width, rect.height
+        )
+    else:
+        view_x, view_y, view_width, view_height = values
+
     page_rect = page.rect
     sx = view_width / page_rect.width
     sy = view_height / page_rect.height
+    embedded_font = find_pretendard_font(font_path)
+    if embedded_font:
+        _append_font_face(root, embedded_font)
 
-    if regions:
-        font_file = find_korean_font(font_path)
-        _append_font_face(root, font_file)
+    for replacement in replacements:
+        rect = replacement.rect
+        x0 = view_x + (rect.x0 - page_rect.x0) * sx
+        y0 = view_y + (rect.y0 - page_rect.y0) * sy
+        x1 = view_x + (rect.x1 - page_rect.x0) * sx
+        y1 = view_y + (rect.y1 - page_rect.y0) * sy
+        scale = (sx + sy) / 2
+        font_size = _fit_size(replacement, embedded_font) * scale
 
-        for region in regions:
-            x0, y0, x1, y1 = region.bbox
-            display_box = pixel_bbox_to_display_rect(
-                page, region.bbox, document.page_width, document.page_height
-            )
-            font_px = _fit_font_px(
-                font_file, region.translation, x1 - x0, max(1, y1 - y0)
-            )
-            font_size = font_px * (view_height / document.page_height)
-            baseline_px = y0 + max(font_px, ((y1 - y0) + font_px) / 2)
-            baseline_display_y = (
-                page_rect.y0
-                + baseline_px * page_rect.height / document.page_height
-            )
-            x = view_x + (display_box.x0 - page_rect.x0) * sx
-            y = view_y + (baseline_display_y - page_rect.y0) * sy
-
-            node = ET.SubElement(
-                root,
-                f"{{{SVG_NS}}}text",
+        attrs = {
+            "font-family": "Pretendard, sans-serif",
+            "font-size": f"{font_size:.3f}",
+            "font-weight": "400",
+            "fill": _css_color(replacement.fill_color),
+            "fill-opacity": f"{replacement.fill_opacity:.3f}",
+        }
+        if replacement.vertical:
+            attrs.update(
                 {
-                    "x": f"{x:.3f}",
-                    "y": f"{y:.3f}",
-                    "font-family": "MapTransKorean",
-                    "font-size": f"{font_size:.3f}",
-                    "fill": "#191919",
-                },
+                    "x": f"{x1 - font_size * 0.10:.3f}",
+                    "y": f"{y0 + font_size:.3f}",
+                    "writing-mode": "vertical-rl",
+                    "text-orientation": "upright",
+                }
             )
-            node.text = region.translation
+        else:
+            attrs.update(
+                {
+                    "x": f"{x0:.3f}",
+                    "y": f"{y1 - font_size * 0.08:.3f}",
+                }
+            )
+
+        node = ET.SubElement(root, f"{{{SVG_NS}}}text", attrs)
+        node.text = replacement.text
 
     return ET.tostring(root, encoding="unicode", xml_declaration=True)
