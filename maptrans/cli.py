@@ -5,12 +5,19 @@ from rich.console import Console
 from rich.table import Table
 
 from .models import OCRDocument
-from .ocr import run_ocr
-from .render import build_pdf
+from .ocr import run_ocr, validate_single_page_pdf
+from .render import build_svg
 from .translate import TranslationUnavailable, translate_document
 
 app = typer.Typer(no_args_is_help=True, help="Japanese-to-Korean map/document translation.")
 console = Console()
+
+
+def _validate_pdf(path: Path) -> None:
+    try:
+        validate_single_page_pdf(path)
+    except (ValueError, OSError) as exc:
+        raise typer.BadParameter(str(exc), param_hint="input_pdf") from exc
 
 
 @app.command()
@@ -19,7 +26,8 @@ def ocr(
     output: Path = typer.Option(Path("ocr.json"), "-o", "--output"),
     dpi: int = typer.Option(220, min=100, max=600),
 ):
-    """Run Japanese OCR and save text regions with coordinates."""
+    """Run Japanese OCR on a single-page PDF and save text regions with coordinates."""
+    _validate_pdf(input_pdf)
     doc = run_ocr(input_pdf, dpi)
     output.write_text(doc.model_dump_json(indent=2), encoding="utf-8")
     console.print(f"[green]OCR saved:[/green] {output} ({sum(map(len, doc.pages))} regions)")
@@ -45,24 +53,26 @@ def translate(
 def build(
     input_pdf: Path,
     translations_json: Path,
-    output: Path = typer.Option(Path("translated.pdf"), "-o", "--output"),
+    output: Path = typer.Option(Path("translated.svg"), "-o", "--output"),
     font: str = typer.Option(None, "--font", help="Path to Korean TTF/OTF font."),
 ):
-    """Replace recognized Japanese regions and build a translated PDF."""
+    """Build a translated SVG from a single-page PDF and OCR JSON."""
+    _validate_pdf(input_pdf)
     doc = OCRDocument.model_validate_json(translations_json.read_text(encoding="utf-8"))
-    build_pdf(input_pdf, doc, output, font)
-    console.print(f"[green]PDF created:[/green] {output}")
+    build_svg(input_pdf, doc, output, font)
+    console.print(f"[green]SVG created:[/green] {output}")
 
 
 @app.command()
 def run(
     input_pdf: Path,
-    output: Path = typer.Option(Path("translated.pdf"), "-o", "--output"),
+    output: Path = typer.Option(Path("translated.svg"), "-o", "--output"),
     dpi: int = typer.Option(220, min=100, max=600),
     engine: str = typer.Option("deepl", help="deepl, hybrid, or local"),
     font: str = typer.Option(None, "--font"),
 ):
-    """Run OCR, translation, and PDF generation."""
+    """Run OCR, translation, and SVG generation for a single-page PDF."""
+    _validate_pdf(input_pdf)
     console.print("[cyan]1/3 OCR...[/cyan]")
     doc = run_ocr(input_pdf, dpi)
     console.print(f"Detected {sum(map(len, doc.pages))} text regions.")
@@ -73,8 +83,8 @@ def run(
         raise typer.BadParameter(str(exc)) from exc
     sidecar = output.with_suffix(".translations.json")
     sidecar.write_text(doc.model_dump_json(indent=2), encoding="utf-8")
-    console.print("[cyan]3/3 PDF generation...[/cyan]")
-    build_pdf(input_pdf, doc, output, font, dpi)
+    console.print("[cyan]3/3 SVG generation...[/cyan]")
+    build_svg(input_pdf, doc, output, font, dpi)
     console.print(f"[bold green]Done:[/bold green] {output}")
     console.print(f"Review data: {sidecar}")
 

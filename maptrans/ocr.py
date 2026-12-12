@@ -7,15 +7,28 @@ from PIL import Image
 from .models import OCRDocument, TextRegion
 
 
+class PDFPageCountError(ValueError):
+    """Raised when an input PDF does not contain exactly one page."""
+
+
+def validate_single_page_pdf(pdf_path: Path) -> None:
+    try:
+        with fitz.open(pdf_path) as pdf:
+            page_count = pdf.page_count
+    except Exception as exc:
+        raise ValueError(f"Could not open PDF: {pdf_path}: {exc}") from exc
+    if page_count != 1:
+        raise PDFPageCountError(
+            f"MapTrans currently accepts exactly one PDF page; got {page_count}."
+        )
+
+
 def render_pdf(pdf_path: Path, dpi: int = 220) -> list[Image.Image]:
-    doc = fitz.open(pdf_path)
-    scale = dpi / 72
-    pages = []
-    for page in doc:
-        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
-        pages.append(Image.frombytes("RGB", [pix.width, pix.height], pix.samples))
-    doc.close()
-    return pages
+    validate_single_page_pdf(pdf_path)
+    with fitz.open(pdf_path) as doc:
+        page = doc[0]
+        pix = page.get_pixmap(matrix=fitz.Matrix(dpi / 72, dpi / 72), alpha=False)
+        return [Image.frombytes("RGB", [pix.width, pix.height], pix.samples)]
 
 
 def _make_ocr():
@@ -26,7 +39,6 @@ def _make_ocr():
             "OCR dependency missing. Reinstall MapTrans with the [ocr] extra."
         ) from exc
 
-    # PaddleOCR 3.x API (PaddlePaddle 3.2.0).
     return PaddleOCR(
         lang="japan",
         use_doc_orientation_classify=False,
@@ -77,7 +89,7 @@ def run_ocr(pdf_path: Path, dpi: int = 220) -> OCRDocument:
 
         results.append(regions)
 
-    width, height = pages[0].size if pages else (0, 0)
+    width, height = pages[0].size
     return OCRDocument(
         source_file=str(pdf_path),
         dpi=dpi,
